@@ -1,0 +1,21 @@
+{
+  "appId": "app.abfahrt.berlin",
+  "appName": "Abfahrt",
+  "webDir": "www",
+  "backgroundColor": "#101211",
+  "appendUserAgent": "AbfahrtApp/1.0",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "DARK"
+    }
+  }
+}
