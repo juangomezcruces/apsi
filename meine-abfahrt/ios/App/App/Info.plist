@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>Abfahrt</string>
+        <string>meine Abfahrt</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -49,7 +49,12 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Dein Standort wird nur verwendet, um die Haltestellen in deiner Nähe zu finden. Er wird nicht gespeichert.</string>
+	<string>Your location is only used to find the stops near you. It is not stored.</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

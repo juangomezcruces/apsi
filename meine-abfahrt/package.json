@@ -1,8 +1,8 @@
 {
-  "name": "abfahrt-app",
+  "name": "meine-abfahrt",
   "version": "1.0.0",
   "private": true,
-  "description": "Live departures for Berlin & Brandenburg public transport (Android and iOS app, built with Capacitor).",
+  "description": "meine Abfahrt: live departures for Berlin & Brandenburg public transport (Android and iOS app, built with Capacitor).",
   "scripts": {
     "vendor": "node scripts/vendor.mjs",
     "assets": "capacitor-assets generate --android --ios --iconBackgroundColor '#101211' --iconBackgroundColorDark '#101211' --splashBackgroundColor '#101211' --splashBackgroundColorDark '#101211'",

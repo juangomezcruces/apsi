@@ -1,0 +1,10 @@
+{
+  "name": "meine-abfahrt-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs",
+    "dev": "npx --yes wrangler dev",
+    "deploy": "npx --yes wrangler deploy"
+  }
+}

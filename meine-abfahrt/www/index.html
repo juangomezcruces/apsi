@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#101211">
 <meta name="color-scheme" content="dark">
 <meta name="format-detection" content="telephone=no">
-<title>Abfahrt</title>
+<title>meine Abfahrt</title>
 <style>
   /* fonts ship inside the app (copied by scripts/vendor.mjs): works offline and sends nothing to Google */
   @font-face { font-family:'Inter'; font-style:normal; font-weight:400; font-display:swap; src:url(fonts/inter-latin-400.woff2) format('woff2');
@@ -116,7 +116,8 @@
   #dbg { font-size:12px; white-space:pre-wrap; color:#999; margin:0 0 14px; max-height:120px; overflow:auto; }
   #dbg:empty { display:none; }
   .about { font-size:12px; color:#8a8a8a; line-height:1.45; margin:4px 0 14px; }
-  .about a { color:#aab; }
+  .about a { color:#9db8ff; }
+  .panel select { font-size:16px; padding:6px 8px; border-radius:6px; border:1px solid #555; background:#111; color:#eee; font-family:inherit; margin-left:8px; }
   #done { width:100%; padding:14px; font-size:16px; border:0; border-radius:10px; background:#3b82f6; color:#fff; font-weight:600; }
 </style>
 </head>
@@ -124,23 +125,24 @@
 <div id="app"></div>
 
 <div id="sheet" hidden><div class="panel">
-  <h2>Einstellungen</h2>
-  <label>Favoriten (eine pro Zeile, Name oder Haltestellen-ID, max. 10)<textarea id="favs" rows="6" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label>
+  <h2 data-t="settings"></h2>
+  <label><span data-t="favsLabel"></span><textarea id="favs" rows="6" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label>
   <div class="modes">
-    <label><input type="checkbox" id="subway"> U-Bahn</label>
-    <label><input type="checkbox" id="suburban"> S-Bahn</label>
-    <label><input type="checkbox" id="bus"> Bus</label>
-    <label><input type="checkbox" id="tram"> Tram</label>
-    <label><input type="checkbox" id="regional"> Regional</label>
+    <label><input type="checkbox" id="subway"> <span data-t="subway"></span></label>
+    <label><input type="checkbox" id="suburban"> <span data-t="suburban"></span></label>
+    <label><input type="checkbox" id="bus"> <span data-t="bus"></span></label>
+    <label><input type="checkbox" id="tram"> <span data-t="tram"></span></label>
+    <label><input type="checkbox" id="regional"> <span data-t="regional"></span></label>
   </div>
-  <label>Blinken, wenn ≤ <input type="number" id="flash" min="0" max="300" inputmode="numeric"> s bis zur Abfahrt</label>
-  <label class="chk"><input type="checkbox" id="startnear"> Mit den 5 nächsten Haltestellen starten (nutzt deinen Standort)</label>
-  <label class="chk"><input type="checkbox" id="awake"> Bildschirm eingeschaltet lassen</label>
+  <label><span data-t="flashA"></span> <input type="number" id="flash" min="0" max="300" inputmode="numeric"> <span data-t="flashB"></span></label>
+  <label class="chk"><input type="checkbox" id="startnear"> <span data-t="startnear"></span></label>
+  <label class="chk"><input type="checkbox" id="awake"> <span data-t="awake"></span></label>
+  <label><span data-t="language"></span>
+    <select id="lang"><option value="auto" data-t="auto"></option><option value="de">Deutsch</option><option value="en">English</option></select></label>
   <pre id="dbg"></pre>
-  <p class="about">Abfahrtsdaten: VBB (über transport.rest) · Wetter: Open-Meteo.<br>
-     Keine offizielle App der BVG oder des VBB. Alle Angaben ohne Gewähr.<br>
-     <span id="ver"></span></p>
-  <button id="done">Speichern</button>
+  <p class="about"><span data-t="aboutData"></span><br><span data-t="aboutWeather"></span><br><span data-t="aboutOfficial"></span><br>
+     <a id="privacy" target="_blank" rel="noopener" data-t="privacy"></a> <span id="ver"></span></p>
+  <button id="done" data-t="save"></button>
 </div></div>
 
 <script src="vendor/capacitor.js"></script>
@@ -151,27 +153,16 @@ const NATIVE = !!(CX && CX.Capacitor && CX.Capacitor.isNativePlatform());
 const plug = name => NATIVE ? CX.registerPlugin(name) : null;
 const Geo = plug('Geolocation'), Awake = plug('KeepAwake'), Prefs = plug('Preferences'), AppP = plug('App');
 
-// Primary API (VBB, covers all of BVG) plus a backup with the same endpoints and stop IDs (BVG). If one fails
-// (network error, HTTP 5xx/429, timeout) the next is tried; the one that worked is tried first next time.
-// NOTE: transport.rest is a free community service with a rate limit. Before a public release, point this at a server
-// you run yourself (e.g. hafas-rest-api) or at an API you have a contract for; see README.md.
-const BASES = ['https://v6.vbb.transport.rest', 'https://v6.bvg.transport.rest'];
-let baseIdx = 0, usedBackup = false;
-async function api(path) {
-  let last = null;
-  for (let i = 0; i < BASES.length; i++) {
-    const k = (baseIdx + i) % BASES.length, ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
-    try {
-      const res = await fetch(BASES[k] + path, {signal: ctl.signal});
-      clearTimeout(to);
-      if (res.ok) { baseIdx = k; usedBackup = k > 0; return res; }
-      last = res;
-      if (res.status < 500 && res.status !== 429 && res.status !== 408) return res;   // client error: another server won't help
-    } catch (e) { clearTimeout(to); last = null; }
-  }
-  if (last) return last;
-  throw new Error('Keine Verbindung');
-}
+// ---- configuration ----
+// Departures come from VBB's official HAFAS API. VBB does not allow its access key inside an app, so the app talks to
+// our own small proxy (see ../proxy), which adds the key and caches answers. Empty = use the transport.rest servers only.
+const VBB_PROXY_URL = '';                 // e.g. 'https://meine-abfahrt-api.<your-account>.workers.dev'
+const REST_BASES = ['https://v6.vbb.transport.rest', 'https://v6.bvg.transport.rest'];   // community servers, fallback
+const PRIVACY_URL = 'https://juangomezcruces.com/meine-abfahrt/privacy';
+let devProxy = '';
+try { devProxy = localStorage.getItem('dev.vbbProxy') || ''; } catch (e) {}       // for testing a proxy without a rebuild
+const VBB_PROXY = (devProxy || VBB_PROXY_URL).replace(/\/+$/, '');
+
 const DEMO = location.hash.indexOf('#demo') === 0;          // #demo = fake data incl. alerts, #demo-noalerts = fake data without alerts
 const DEMO_NOALERTS = location.hash === '#demo-noalerts';
 const MAX_GROUPS = 10;   // max number of line/direction cards in the scrollable list
@@ -180,11 +171,64 @@ const $ = id => document.getElementById(id);
 const pad = n => String(n).padStart(2, '0');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+// ---- texts (German / English) ----
+const STR = {
+  de: {
+    settings: 'Einstellungen', favsLabel: 'Favoriten (eine pro Zeile, Name oder Haltestellen-ID, max. 10)',
+    subway: 'U-Bahn', suburban: 'S-Bahn', bus: 'Bus', tram: 'Tram', regional: 'Regional',
+    flashA: 'Blinken, wenn ≤', flashB: 's bis zur Abfahrt', startnear: 'Mit den 5 nächsten Haltestellen starten (nutzt deinen Standort)',
+    awake: 'Bildschirm eingeschaltet lassen', language: 'Sprache', auto: 'Automatisch', save: 'Speichern',
+    aboutData: 'Fahrplandaten: VBB Verkehrsverbund Berlin-Brandenburg GmbH (ersatzweise über transport.rest)',
+    aboutWeather: 'Wetter: Deutscher Wetterdienst (über Bright Sky)',
+    aboutOfficial: 'Keine offizielle App der BVG oder des VBB. Alle Angaben ohne Gewähr.', privacy: 'Datenschutz', version: 'Version',
+    starting: 'Starte …', loading: 'Lade …', updated: 'Aktualisiert', backup: 'Ersatz-Server', offline: 'Keine Verbindung',
+    apiErr: s => 'Fehler beim Datenabruf (' + s + ')', notFound: q => 'Haltestelle „' + q + '“ nicht gefunden', noStop: 'Keine Haltestelle eingetragen',
+    asOf: s => 'Stand ' + s, disruptions: 'Störungen', cancelled: 'Entfällt', cancelledSub: 'Ausfall', now: 'Jetzt', nowSub: 'Abfahrt',
+    noMore: 'Keine weiteren Abfahrten', noPast: 'Noch keine früheren Abfahrten', past: 'Bereits abgefahren',
+    justNow: 'gerade eben', ago: m => 'vor ' + m + '′', until: s => 'bis ' + s,
+    locating: 'Standort wird gesucht …', locDenied: 'Standort nicht erlaubt', locHttps: 'Standort braucht https', locNA: 'Standort nicht verfügbar',
+    nearFail: e => 'Haltestellensuche fehlgeschlagen (' + e + ')', nearNone: 'Keine Haltestelle in der Nähe', nearGone: 'Haltestelle nicht mehr in der Nähe',
+    prev: 'Zurück', next: 'Weiter', nearBtn: 'Haltestellen in der Nähe',
+    wx: {clear: 'Klar', partly: 'Teils bewölkt', cloudy: 'Bewölkt', fog: 'Nebel', wind: 'Windig', rain: 'Regen', sleet: 'Schneeregen',
+         snow: 'Schnee', hail: 'Hagel', thunderstorm: 'Gewitter'}
+  },
+  en: {
+    settings: 'Settings', favsLabel: 'Favourites (one per line, name or stop ID, max. 10)',
+    subway: 'U-Bahn', suburban: 'S-Bahn', bus: 'Bus', tram: 'Tram', regional: 'Regional trains',
+    flashA: 'Flash when ≤', flashB: 's before departure', startnear: 'Start with the 5 nearest stops (uses your location)',
+    awake: 'Keep the screen on', language: 'Language', auto: 'Automatic', save: 'Save',
+    aboutData: 'Timetable data: VBB Verkehrsverbund Berlin-Brandenburg GmbH (backup via transport.rest)',
+    aboutWeather: 'Weather: Deutscher Wetterdienst (via Bright Sky)',
+    aboutOfficial: 'Not an official BVG or VBB app. All information without guarantee.', privacy: 'Privacy policy', version: 'Version',
+    starting: 'Starting …', loading: 'Loading …', updated: 'Updated', backup: 'backup server', offline: 'No connection',
+    apiErr: s => 'Could not load data (' + s + ')', notFound: q => 'Stop “' + q + '” not found', noStop: 'No stop entered',
+    asOf: s => 'As of ' + s, disruptions: 'Disruptions', cancelled: 'Cancelled', cancelledSub: '', now: 'Now', nowSub: 'departing',
+    noMore: 'No more departures', noPast: 'No earlier departures yet', past: 'Already departed',
+    justNow: 'just now', ago: m => m + '′ ago', until: s => 'until ' + s,
+    locating: 'Finding your location …', locDenied: 'Location not allowed', locHttps: 'Location needs https', locNA: 'Location unavailable',
+    nearFail: e => 'Stop search failed (' + e + ')', nearNone: 'No stops nearby', nearGone: 'Stop no longer nearby',
+    prev: 'Previous', next: 'Next', nearBtn: 'Nearby stops',
+    wx: {clear: 'Clear', partly: 'Partly cloudy', cloudy: 'Cloudy', fog: 'Fog', wind: 'Windy', rain: 'Rain', sleet: 'Sleet',
+         snow: 'Snow', hail: 'Hail', thunderstorm: 'Thunderstorm'}
+  }
+};
+let L = 'de';
+const t = (k, ...a) => { const v = k in STR[L] ? STR[L][k] : STR.de[k]; return typeof v === 'function' ? v(...a) : v; };
+const locale = () => L === 'de' ? 'de-DE' : 'en-GB';
+function applyLang() {
+  const want = cfg.lang === 'de' || cfg.lang === 'en' ? cfg.lang : 'auto';
+  const dev = ((navigator.languages && navigator.languages[0]) || navigator.language || 'de').toLowerCase();
+  L = want !== 'auto' ? want : dev.startsWith('de') ? 'de' : 'en';
+  document.documentElement.lang = L;
+  for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+  $('privacy').href = PRIVACY_URL;
+}
+
 // ---- settings (saved on this device: native Preferences in the app, localStorage in a browser) ----
 const MODES = ['subway','suburban','bus','tram','regional'];
 const CFG_KEY = 'cfg';
 const DEF = {favs:'S+U Alexanderplatz\nS+U Friedrichstraße\nS+U Zoologischer Garten\nU Kottbusser Tor\nU Nollendorfplatz',
-             subway:1, suburban:1, bus:1, tram:1, regional:0, flash:30, startnear:0, awake:1};
+             subway:1, suburban:1, bus:1, tram:1, regional:0, flash:30, startnear:0, awake:1, lang:'auto'};
 let cfg = Object.assign({}, DEF);
 async function loadCfg() {
   let raw = null;
@@ -198,13 +242,167 @@ const saveCfg = () => {
   if (Prefs) Prefs.set({key: CFG_KEY, value: s}).catch(() => {});
 };
 
+// ---- data sources ----
+// Each source offers stop(query), departures(stopId, opts) and nearby(lat, lon) with the same result shapes.
+// The first source that answers wins; after a failure of the main source it is tried again after 5 minutes.
+async function fetchJson(url) {
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const res = await fetch(url, {signal: ctl.signal});
+    if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
+    return await res.json();
+  } finally { clearTimeout(to); }
+}
+const notFound = q => Object.assign(new Error('not found'), {notFound: q});
+const shortName = n => String(n || '').replace(/ \(Berlin\)$/, '').replace(/^(S\+U|U|S) /, '');
+// Berlin wall-clock date and time of a moment, as the VBB API expects them
+function berlinParts(ms) {
+  const p = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).formatToParts(new Date(ms));
+  const g = k => p.find(x => x.type === k).value;
+  return {date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour')}:${g('minute')}`};
+}
+
+// transport.rest (FPTF format; the app's internal format follows it)
+function restSource(base) {
+  const modeFlags = () => MODES.map(k => `${k}=${cfg[k] ? 'true' : 'false'}`).join('&') + '&ferry=false&express=false';
+  return {
+    name: base,
+    async stop(q) {
+      const arr = await fetchJson(`${base}/locations?query=${encodeURIComponent(q)}&results=5&stops=true&addresses=false&poi=false`);
+      const s = arr.find(x => x.type === 'stop' || x.type === 'station') || arr[0];
+      if (!s) throw notFound(q);
+      return {id: s.id, name: s.name, loc: s.location ? {lat: s.location.latitude, lon: s.location.longitude} : null};
+    },
+    async departures(id, o) {
+      const j = await fetchJson(`${base}/stops/${id}/departures?results=${o.results}&duration=${o.duration}` +
+        (o.when ? `&when=${encodeURIComponent(o.when)}` : '') + `&${modeFlags()}&linesOfStops=false&remarks=${o.remarks ? 'true' : 'false'}&language=${L}`);
+      if (!Array.isArray(j.departures)) throw new Error('bad response');
+      return j.departures;
+    },
+    async nearby(lat, lon) {
+      const q = `latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`;          // about 10 m, enough to find stops
+      const tries = [`/stops/nearby?${q}&results=25&distance=1500&stops=true&poi=false&linesOfStops=false`, `/stops/nearby?${q}&results=25`, `/locations/nearby?${q}&results=25&distance=1500&poi=false`];
+      let err = null;
+      for (const u of tries) {
+        try {
+          const arr = await fetchJson(base + u);
+          if (!Array.isArray(arr)) { err = new Error('bad response'); continue; }
+          return arr.filter(s => s.id && (s.type === 'stop' || s.type === 'station')).map(s => {
+            const loc = s.location ? {lat: s.location.latitude, lon: s.location.longitude} : null;
+            return {id: s.id, name: s.name, dist: Number(s.distance) || (loc ? metres(lat, lon, loc.lat, loc.lon) : 0), loc, products: s.products || null};
+          });
+        } catch (e) { err = e; }
+      }
+      throw err || new Error('no answer');
+    }
+  };
+}
+
+// VBB HAFAS ReST API (via our proxy). Answers are converted to the transport.rest shape.
+const VBB_BITS = {suburban: 1, subway: 2, tram: 4, bus: 8, regional: 64};
+const vbbBits = () => MODES.reduce((s, k) => s + (cfg[k] ? VBB_BITS[k] : 0), 0);
+const asList = x => x == null ? [] : Array.isArray(x) ? x : [x];
+const vbbStops = j => asList(j.stopLocationOrCoordLocation || j.StopLocation).map(x => x.StopLocation || x).filter(s => s && (s.extId || s.mainMastExtId));
+const hms = s => s && s.length === 5 ? s + ':00' : s;
+// stop points ("S+U Alexanderplatz Bhf/Gontardstr. (Berlin)") are grouped under their stop: drop the "/..." part
+const mastName = n => String(n || '').replace(/\/[^()]*(?=( \(|$))/, '');
+const dirLoc = (() => { try { return JSON.parse(localStorage.getItem('dirLoc') || '{}'); } catch (e) { return {}; } })();
+// VBB gives Berlin wall-clock times without a UTC offset: add the right one (CET or CEST) for that date
+function berlinIso(date, time) {
+  const guess = Date.parse(date + 'T' + time + 'Z'), p = berlinParts(guess);
+  const off = Math.round((Date.parse(p.date + 'T' + p.time + ':00Z') - guess) / 60000);
+  return `${date}T${time}${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+}
+function vbbMessages(d) {
+  const msgs = asList(d.Messages && (d.Messages.Message || d.Messages));
+  return msgs.filter(m => m && m.act !== false && (m.head || m.text)).map(m => ({
+    type: 'warning', id: m.id || '', summary: m.head || '', text: m.text || m.lead || '',
+    validFrom: m.sDate ? berlinIso(m.sDate, hms(m.sTime || '00:00')) : '', validUntil: m.eDate ? berlinIso(m.eDate, hms(m.eTime || '23:59')) : ''}));
+}
+function vbbDeparture(d) {
+  const pr = d.ProductAtStop || asList(d.Product)[0] || {};
+  const line = String(pr.line || pr.displayNumber || pr.name || d.name || '?').replace(/^(Bus|Tram|STR|Fähre)\s+/i, '').trim();
+  const cls = parseInt(pr.cls, 10) || 0;
+  const product = cls & 8 ? 'bus' : cls & 4 ? 'tram' : cls & 2 ? 'subway' : cls & 1 ? 'suburban' : cls & 64 ? 'regional' : /bus/i.test(pr.catOut || '') ? 'bus' : '';
+  const planned = d.date && d.time ? d.date + 'T' + hms(d.time) : '';
+  const real = d.rtTime ? (d.rtDate || d.date) + 'T' + hms(d.rtTime) : '';
+  const dest = dirLoc[d.direction];
+  return {
+    when: real || planned, plannedWhen: planned,
+    delay: real && planned ? (Date.parse(real + 'Z') - Date.parse(planned + 'Z')) / 1000 : null,
+    direction: d.direction || '', line: {name: line, product},
+    stop: {location: d.lat != null ? {latitude: +d.lat, longitude: +d.lon} : null},
+    destination: dest ? {location: {latitude: dest.lat, longitude: dest.lon}} : null,
+    cancelled: d.cancelled === true || d.cancelled === 'true', remarks: vbbMessages(d)
+  };
+}
+const vbbSource = {
+  name: 'vbb',
+  url: (svc, p) => `${VBB_PROXY}/${svc}?` + new URLSearchParams(Object.assign({}, p, {format: 'json', lang: L})),
+  async stop(q) {
+    const s = vbbStops(await fetchJson(this.url('location.name', {input: q, type: 'S', maxNo: 5, withProducts: 0})))[0];
+    if (!s) throw notFound(q);
+    return {id: s.mainMastExtId || s.extId, name: s.mainMastExtId ? mastName(s.name) : s.name, loc: s.lat != null ? {lat: +s.lat, lon: +s.lon} : null};
+  },
+  async departures(id, o) {
+    const bits = vbbBits();
+    if (!bits) return [];
+    const p = {id, duration: o.duration, maxJourneys: o.results, products: bits};
+    if (o.when) Object.assign(p, berlinParts(Date.parse(o.when)));
+    return asList((await fetchJson(this.url('departureBoard', p))).Departure).map(vbbDeparture);
+  },
+  async nearby(lat, lon) {
+    const bits = vbbBits();
+    if (!bits) return [];
+    const j = await fetchJson(this.url('location.nearbystops', {originCoordLat: lat.toFixed(4), originCoordLong: lon.toFixed(4), r: 1500, maxNo: 40, type: 'S', products: bits}));
+    return vbbStops(j).map(s => ({id: s.mainMastExtId || s.extId, name: s.mainMastExtId ? mastName(s.name) : s.name,
+      dist: Number(s.dist) || metres(lat, lon, +s.lat, +s.lon), loc: {lat: +s.lat, lon: +s.lon}, products: null}));
+  }
+};
+
+const SOURCES = (VBB_PROXY ? [vbbSource] : []).concat(REST_BASES.map(restSource));
+let srcIdx = 0, srcAt = 0, usedBackup = false, lastSource = null;
+async function data(method, ...args) {
+  if (srcIdx && Date.now() - srcAt > 300000) srcIdx = 0;          // give the main source another chance
+  let err = null;
+  for (let i = 0; i < SOURCES.length; i++) {
+    const k = (srcIdx + i) % SOURCES.length;
+    try {
+      const r = await SOURCES[k][method](...args);
+      if (k !== srcIdx) { srcIdx = k; srcAt = Date.now(); }
+      usedBackup = k > 0; lastSource = SOURCES[k];
+      return r;
+    } catch (e) { if (!err || !err.notFound) err = e; }
+  }
+  throw err || new Error('offline');
+}
+// VBB departures carry no coordinates for their destination (used for the direction arrow): look a few up per refresh
+// and remember them on this device (destinations hardly ever change).
+let dirBusy = false;
+async function learnDirections(raw) {
+  if (dirBusy || DEMO || lastSource !== vbbSource) return;
+  dirBusy = true;
+  try {
+    let n = 0;
+    for (const name of new Set(raw.filter(d => !d.destination && d.direction).map(d => d.direction))) {
+      if (name in dirLoc) continue;
+      if (n++ >= 4) break;
+      try { dirLoc[name] = (await vbbSource.stop(name)).loc; }
+      catch (e) { if (e.notFound) dirLoc[name] = null; }
+    }
+    try { localStorage.setItem('dirLoc', JSON.stringify(dirLoc)); } catch (e) {}
+  } finally { dirBusy = false; }
+}
+
 let stopId = null, stopName = '', stopQuery = '';
 let deps = [];
-let statusText = 'Starte ...';
-let weather = {temp: null, code: -1, text: ''};
+let statusText = '';
+let weather = null;      // {temp, icon} from Bright Sky
 let coords = {lat: 52.5219, lon: 13.4132};
 let alerts = [];   // active warnings for the favourite stops: {key, summary, text, until, lines:[[name,isBus]], stops:[name]}
 let fg = true;     // app is in the foreground; nothing is polled while it is not
+const errText = e => e && e.notFound ? t('notFound', e.notFound) : e && e.noStop ? t('noStop') : e && e.status ? t('apiErr', 'HTTP ' + e.status) : t('offline');
 
 function berlinNow() {
   const parts = new Intl.DateTimeFormat('de-DE', {timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'}).formatToParts(new Date());
@@ -223,23 +421,29 @@ function lineColor(line) {
   return '#808080';
 }
 
-function wmoText(c) {
-  const t = {0:'Klar',1:'Überwiegend klar',2:'Teils bewölkt',3:'Bedeckt',45:'Nebel',48:'Nebel',51:'Nieselregen',53:'Nieselregen',55:'Nieselregen',
-    56:'Eisregen',57:'Eisregen',66:'Eisregen',67:'Eisregen',61:'Leichter Regen',63:'Regen',65:'Starkregen',71:'Leichter Schnee',73:'Schnee',75:'Starker Schnee',
-    77:'Schneekörner',80:'Regenschauer',81:'Regenschauer',82:'Regenschauer',85:'Schneeschauer',86:'Schneeschauer',95:'Gewitter',96:'Gewitter, Hagel',99:'Gewitter, Hagel'};
-  return t[c] || '';
-}
-
+// ---- weather (Bright Sky = the German Weather Service's open data; free for any use with attribution) ----
+// Bright Sky icon -> [text key, symbol]
+const WX = {'clear-day': ['clear', 'sun'], 'clear-night': ['clear', 'moon'], 'partly-cloudy-day': ['partly', 'cloud'], 'partly-cloudy-night': ['partly', 'cloud'],
+  cloudy: ['cloudy', 'cloud'], fog: ['fog', 'fog'], wind: ['wind', 'wind'], rain: ['rain', 'rain'], sleet: ['sleet', 'rain'], snow: ['snow', 'snow'],
+  hail: ['hail', 'snow'], thunderstorm: ['thunderstorm', 'storm']};
 const CLOUD = 'M7 18a4 4 0 1 1 1-7.9A5.5 5.5 0 0 1 18.5 11 3.5 3.5 0 0 1 18 18H7z';
-function weatherIcon(code) {
+function weatherIcon(kind) {
   const svg = inner => `<svg class="ic" width="18" height="18" viewBox="0 0 24 24">${inner}</svg>`;
-  if (code === 0 || code === 1) return svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>');
-  if (code === 45 || code === 48) return svg('<path d="M4 9h16M6 13h12M4 17h16"/>');
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M9 20l-1 2M13 20l-1 2M17 20l-1 2"/>`);
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M9 21h.01M13 21h.01M17 21h.01"/>`);
-  if (code >= 95) return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M12 15l-2 4h4l-2 4"/>`);
+  if (kind === 'sun') return svg('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>');
+  if (kind === 'moon') return svg('<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>');
+  if (kind === 'fog') return svg('<path d="M4 9h16M6 13h12M4 17h16"/>');
+  if (kind === 'wind') return svg('<path d="M3 9h11a3 3 0 1 0-3-3M3 15h15a3 3 0 1 1-3 3"/>');
+  if (kind === 'rain') return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M9 20l-1 2M13 20l-1 2M17 20l-1 2"/>`);
+  if (kind === 'snow') return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M9 21h.01M13 21h.01M17 21h.01"/>`);
+  if (kind === 'storm') return svg(`<path d="${CLOUD}" transform="translate(0,-3)"/><path d="M12 15l-2 4h4l-2 4"/>`);
   return svg(`<path d="${CLOUD}"/>`);
 }
+function weatherHtml() {
+  if (!weather || weather.temp == null) return '';
+  const [k, sym] = WX[weather.icon] || ['', 'cloud'];
+  return weatherIcon(sym) + '<span>' + Math.round(weather.temp) + '°C' + (k ? ' ' + esc(STR[L].wx[k]) : '') + '</span>';
+}
+
 const LOCATE = '<svg class="ic" width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.8"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg>';
 const PIN = '<span class="pin"><svg class="ic" width="20" height="20" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span>';
 const PIN_S = '<svg class="ic" width="14" height="14" viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
@@ -252,6 +456,7 @@ const WARN_C = warnSvg(14), WARN_M = warnSvg(20), WARN_L = warnSvg(24);
 const WARN_P = `<span style="color:var(--orange);display:flex">${warnSvg(20)}</span>`;
 function badgeFs(line, bus) { const n = line.length; const base = bus ? [25, 17, 14] : [25, 19, 16]; return base[n <= 2 ? 0 : n === 3 ? 1 : 2]; }
 function arrowIcon(bearing) {
+  if (bearing == null) return '';
   return `<svg class="ic" width="22" height="22" viewBox="0 0 24 24" style="transform:rotate(${bearing}deg);color:#9aa09a"><path d="M12 20V5M6 11l6-6 6 6"/></svg>`;
 }
 
@@ -267,26 +472,19 @@ function favList() { return nearby ? nearby.map(n => NEARQ + n.id) : savedFavs()
 async function lookupStop(q) {
   if (isNearQ(q)) {
     const id = q.slice(NEARQ.length), n = (nearby && nearby.find(x => x.id === id)) || nearCache[id];
-    if (!n) throw new Error('Haltestelle nicht mehr in der Nähe');
+    if (!n) throw new Error(t('nearGone'));
     return {id, name: n.name, loc: n.loc};
   }
   if (!resolved[q]) {
     if (DEMO) resolved[q] = {id: 'demo', name: q};
     else if (/^\d{6,}$/.test(q)) resolved[q] = {id: q, name: q};
-    else {
-      const res = await api(`/locations?query=${encodeURIComponent(q)}&results=5&stops=true&addresses=false&poi=false`);
-      if (!res.ok) throw new Error('Stop lookup failed: HTTP ' + res.status);
-      const arr = await res.json();
-      const stop = arr.find(x => x.type === 'stop' || x.type === 'station') || arr[0];
-      if (!stop) throw new Error('No stop found for "' + q + '"');
-      resolved[q] = {id: stop.id, name: stop.name, loc: stop.location ? {lat: stop.location.latitude, lon: stop.location.longitude} : null};
-    }
+    else resolved[q] = await data('stop', q);
   }
   return resolved[q];
 }
 async function resolveStop() {
   const list = favList();
-  if (!list.length) throw new Error('No station entered');
+  if (!list.length) throw {noStop: true};
   if (favIndex >= list.length) favIndex = 0;
   const q = list[favIndex];
   stopQuery = q;
@@ -294,8 +492,6 @@ async function resolveStop() {
   stopId = st.id; stopName = st.name;
   if (st.loc) coords = st.loc;
 }
-
-const shortName = n => String(n || '').replace(/ \(Berlin\)$/, '').replace(/^(S\+U|U|S) /, '');
 
 // pages: one per favourite stop, plus one alerts page at the end (only while there are alerts)
 const pageCount = () => favList().length + (alerts.length ? 1 : 0);
@@ -307,36 +503,29 @@ function switchFav(dir) {
   if (np < 2) return;
   favIndex = (favIndex + dir + np) % np;
   scrollReset = true;
-  if (onAlerts()) { statusText = alertsStamp ? 'Stand ' + alertsStamp : ''; render(true); return; }
-  deps = []; stopName = ''; stopQuery = list[favIndex]; statusText = 'Lade ...';
+  if (onAlerts()) { statusText = alertsStamp ? t('asOf', alertsStamp) : ''; render(true); return; }
+  deps = []; stopName = ''; stopQuery = list[favIndex]; statusText = t('loading');
   render(true);
   loadDepartures();
 }
 function goAlerts() {
   if (!alerts.length) return;
   favIndex = favList().length; scrollReset = true;
-  statusText = alertsStamp ? 'Stand ' + alertsStamp : '';
+  statusText = alertsStamp ? t('asOf', alertsStamp) : '';
   render(true);
-}
-
-function modeFlags() {
-  const p = k => cfg[k] ? 'true' : 'false';
-  return `subway=${p('subway')}&suburban=${p('suburban')}&bus=${p('bus')}&tram=${p('tram')}&regional=${p('regional')}&ferry=false&express=false&linesOfStops=false&language=de`;
-}
-// o: {results, duration, when?, remarks?}
-function buildUrl(id, o) {
-  return `/stops/${id}/departures?results=${o.results}&duration=${o.duration}` + (o.when ? `&when=${encodeURIComponent(o.when)}` : '') +
-         `&${modeFlags()}&remarks=${o.remarks ? 'true' : 'false'}`;
 }
 
 function demoAlerts() {
   if (DEMO_NOALERTS) return [];
   const until = new Date(Date.now() + 36 * 3600e3).toISOString();
+  const de = L === 'de';
   return [
-    {key: 'd1', summary: 'U4: Zugausfälle wegen Stellwerksstörung', until, lines: [['U4', false]], stops: ['Rathaus Schöneberg', 'Nollendorfplatz'],
-     text: 'Auf der Linie U4 kommt es zwischen Nollendorfplatz und Innsbrucker Platz zu Verspätungen und einzelnen Zugausfällen.\nBitte planen Sie mehr Reisezeit ein.'},
-    {key: 'd2', summary: 'Bus 104: Haltestelle verlegt', until: '', lines: [['104', true]], stops: ['Rathaus Schöneberg'],
-     text: 'Wegen einer Baustelle hält der Bus 104 in Fahrtrichtung Süden an der Ersatzhaltestelle in der Nebenstraße.'}
+    {key: 'd1', summary: de ? 'U4: Zugausfälle wegen Stellwerksstörung' : 'U4: cancellations due to a signal box fault', until, lines: [['U4', false]], stops: ['Rathaus Schöneberg', 'Nollendorfplatz'],
+     text: de ? 'Auf der Linie U4 kommt es zwischen Nollendorfplatz und Innsbrucker Platz zu Verspätungen und einzelnen Zugausfällen.\nBitte planen Sie mehr Reisezeit ein.'
+              : 'Line U4 has delays and some cancellations between Nollendorfplatz and Innsbrucker Platz.\nPlease allow extra travel time.'},
+    {key: 'd2', summary: de ? 'Bus 104: Haltestelle verlegt' : 'Bus 104: stop moved', until: '', lines: [['104', true]], stops: ['Rathaus Schöneberg'],
+     text: de ? 'Wegen einer Baustelle hält der Bus 104 in Fahrtrichtung Süden an der Ersatzhaltestelle in der Nebenstraße.'
+              : 'Because of construction work, southbound bus 104 stops at the temporary stop in the side street.'}
   ];
 }
 
@@ -347,15 +536,15 @@ function demoJson() {
   const mk = (off, dir, dest, extra, line) => {
     const t = (((base + off) % 86400) + 86400) % 86400;
     const w = `2026-11-29T${pad(Math.floor(t / 3600))}:${pad(Math.floor(t % 3600 / 60))}:${pad(t % 60)}+01:00`;
-    return Object.assign({tripId: 'demo|' + (line || 'U4') + '|' + dir + '|' + off, when: w, plannedWhen: w, delay: null, direction: dir,
+    return Object.assign({when: w, plannedWhen: w, delay: null, direction: dir,
       line: {name: line || 'U4', product: line && line[0] !== 'U' ? 'bus' : 'subway'}, stop, destination: dest}, extra || {});
   };
   // extra demo bus lines so the list has enough cards to scroll
   const busLines = ['104', '246', '248', 'M46', 'N7', '181', '187', '106'];
-  const buses = busLines.map((l, i) => mk(120 + i * 70, 'Ziel ' + l, i % 2 ? NOL : INN, null, l));
+  const buses = busLines.map((l, i) => mk(120 + i * 70, (L === 'de' ? 'Ziel ' : 'To ') + l, i % 2 ? NOL : INN, null, l));
   // already departed trips (shown after scrolling up)
   const past = [mk(-150, 'Innsbrucker Platz', INN), mk(-400, 'Nollendorfplatz', NOL), mk(-700, 'Innsbrucker Platz', INN)]
-    .concat(['104', '246', 'M46'].map((l, i) => mk(-(90 + i * 220), 'Ziel ' + l, i % 2 ? NOL : INN, null, l)));
+    .concat(['104', '246', 'M46'].map((l, i) => mk(-(90 + i * 220), (L === 'de' ? 'Ziel ' : 'To ') + l, i % 2 ? NOL : INN, null, l)));
   return {departures: [
     mk(45, 'Innsbrucker Platz', INN), mk(190, 'Nollendorfplatz', NOL, {delay: 120}),
     mk(330, 'Innsbrucker Platz', INN), mk(540, 'Nollendorfplatz', NOL, {cancelled: true}),
@@ -363,7 +552,7 @@ function demoJson() {
 }
 
 function bearing(from, to) {
-  if (!from || !to) return 0;
+  if (!from || !to) return null;
   const dx = (to.longitude - from.longitude) * Math.cos(from.latitude * Math.PI / 180), dy = to.latitude - from.latitude;
   const deg = Math.atan2(dx, dy) * 180 / Math.PI;
   return (Math.round(deg / 45) * 45 + 360) % 360;
@@ -371,6 +560,7 @@ function bearing(from, to) {
 
 function diffOf(w, nowS) { let d = w - nowS; if (d < -43200) d += 86400; if (d > 43200) d -= 86400; return d; }
 const nowSecs = () => { const n = berlinNow(); return n.h * 3600 + n.m * 60 + n.s; };
+const secsOf = w => parseInt(w.substr(11, 2), 10) * 3600 + parseInt(w.substr(14, 2), 10) * 60 + parseInt(w.substr(17, 2), 10);
 
 function parse(json) {
   if (!Array.isArray(json.departures)) throw new Error('Response has no "departures" array');
@@ -379,14 +569,15 @@ function parse(json) {
     if (out.length >= 60) break;
     const when = dep.when || dep.plannedWhen || '';
     if (when.length < 19) continue;
+    const line = (dep.line && dep.line.name) || '?', dir = (dep.direction || '').replace(' (Berlin)', '');
+    const planned = dep.plannedWhen && dep.plannedWhen.length >= 19 ? dep.plannedWhen : when;
     out.push({
-      key: dep.tripId || (((dep.line && dep.line.name) || '?') + '|' + (dep.direction || '') + '|' + (dep.plannedWhen || when)),
-      line: (dep.line && dep.line.name) || '?',
+      key: line + '|' + dir + '|' + secsOf(planned),        // the same for every data source, so a switch keeps the history
+      line, dir,
       bus: !!(dep.line && dep.line.product === 'bus'),
-      dir: (dep.direction || '').replace(' (Berlin)', ''),
       cancelled: dep.cancelled === true,
       delay: Math.trunc((dep.delay || 0) / 60),
-      when_s: parseInt(when.substr(11, 2), 10) * 3600 + parseInt(when.substr(14, 2), 10) * 60 + parseInt(when.substr(17, 2), 10),
+      when_s: secsOf(when),
       bearing: bearing(dep.stop && dep.stop.location, dep.destination && dep.destination.location)
     });
   }
@@ -424,6 +615,7 @@ function groups() {
     const key = d.line + '|' + d.dir;
     if (!map.has(key)) map.set(key, {line: d.line, bus: !!d.bus, dir: d.dir, bearing: d.bearing, items: [], first: diff});
     const g = map.get(key);
+    if (g.bearing == null) g.bearing = d.bearing;
     if (g.items.length < 3) g.items.push({diff, delay: d.delay, cancelled: d.cancelled});
   }
   const list = [...map.values()].sort((a, b) => a.first - b.first).slice(0, MAX_GROUPS);
@@ -432,11 +624,11 @@ function groups() {
 }
 
 function slotHtml(it) {
-  if (it.cancelled) return `<div class="slot"><div class="big" style="color:var(--red);font-size:16px">Entfällt</div><div class="sub">Zugausfall</div></div>`;
-  if (it.diff < 60) return `<div class="slot"><div class="big" style="color:var(--green)">Jetzt</div><div class="sub">Abfahrt</div></div>`;
+  if (it.cancelled) return `<div class="slot"><div class="big" style="color:var(--red);font-size:16px">${t('cancelled')}</div><div class="sub">${t('cancelledSub') || '&nbsp;'}</div></div>`;
+  if (it.diff < 60) return `<div class="slot"><div class="big" style="color:var(--green)">${t('now')}</div><div class="sub">${t('nowSub')}</div></div>`;
   const m = Math.floor(it.diff / 60);
   if (it.delay > 0) {
-    // delayed: count down to the SCHEDULED time; +N is the delay still to wait. "Due/Jetzt" only when the real arrival is < 1 min.
+    // delayed: count down to the SCHEDULED time; +N is the delay still to wait. "Jetzt/Now" only when the real departure is < 1 min.
     const sched = Math.max(0, Math.floor((it.diff - it.delay * 60) / 60)), left = m - sched;
     if (left > 0) return `<div class="slot"><div class="big" style="color:var(--orange)">${sched}′<span class="dl">+${left}′</span></div><div class="sub">&nbsp;</div></div>`;
   }
@@ -458,14 +650,14 @@ document.addEventListener('scroll', e => {
   if (l && l.id === 'list') { const a = $('anchor'); pristine = !!a && Math.abs(l.scrollTop - a.offsetTop) <= 2; }
 }, true);
 
-const agoText = sec => sec < 60 ? 'gerade eben' : 'vor ' + Math.floor(sec / 60) + '′';
+const agoText = sec => sec < 60 ? t('justNow') : t('ago', Math.floor(sec / 60));
 function untilText(iso) {
   if (!iso) return '';
-  const t = Date.parse(iso);
-  if (!(t > 0) || t - Date.now() > 400 * 86400e3) return '';
-  return 'bis ' + new Date(t).toLocaleString('de-DE', {timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+  const ms = Date.parse(iso);
+  if (!(ms > 0) || ms - Date.now() > 400 * 86400e3) return '';
+  return t('until', new Date(ms).toLocaleString(locale(), {timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}));
 }
-const cleanText = t => String(t || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+const cleanText = s => String(s || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
 
 // muted version of a line colour for the departed trips (done in JS so no CSS filter / compositing is needed while scrolling)
 function dimColor(hex) {
@@ -474,8 +666,8 @@ function dimColor(hex) {
   return `rgb(${m(r)},${m(g)},${m(b)})`;
 }
 function pastHtml(past, note) {
-  if (!past.length) return note ? `<div class="pasthd" data-k="hd">Noch keine früheren Abfahrten</div>` : '';
-  return `<div class="pasthd" data-k="hd">Bereits abgefahren</div>` + past.map(p => {
+  if (!past.length) return note ? `<div class="pasthd" data-k="hd">${t('noPast')}</div>` : '';
+  return `<div class="pasthd" data-k="hd">${t('past')}</div>` + past.map(p => {
     const bc = dimColor(p.bus ? '#A50482' : lineColor(p.line));
     return `<div class="card past" data-k="p|${esc(p.key)}"><div class="badge" style="background:${bc};${p.bus ? 'border-radius:50%;' : ''}font-size:${Math.round(badgeFs(p.line, p.bus) * 0.8)}px;color:#d9ddd9">${esc(p.line)}</div>
       <div class="dest">${esc(p.dir)}</div><div class="ago">${agoText(p.ago)}</div></div>`;
@@ -552,15 +744,15 @@ function render(force) {
   let chip = '';
   if (!onA && alerts.length) {
     const sn = shortName(stopName), k = alerts.filter(a => a.stops.includes(sn)).length;
-    if (k) chip = `<button class="achip" data-a="alerts" aria-label="Störungen">${WARN_C}${k}</button>`;
+    if (k) chip = `<button class="achip" data-a="alerts" aria-label="${t('disruptions')}">${WARN_C}${k}</button>`;
   }
-  let html = `<header><div><div class="st">${onA ? `<span class="stw">${WARN_L}Störungen</span>` : (nearby ? PIN : '') + esc(name)}</div>
-    <div class="wx">${weather.temp === null ? '' : weatherIcon(weather.code) + '<span>' + Math.round(weather.temp) + '°C ' + esc(weather.text) + '</span>'}${!onA && nq && nq.dist ? `<span class="dist">${PIN_S}${distText(nq.dist)}</span>` : ''}${chip}</div></div>
+  let html = `<header><div><div class="st">${onA ? `<span class="stw">${WARN_L}${t('disruptions')}</span>` : (nearby ? PIN : '') + esc(name)}</div>
+    <div class="wx">${weatherHtml()}${!onA && nq && nq.dist ? `<span class="dist">${PIN_S}${distText(nq.dist)}</span>` : ''}${chip}</div></div>
     <div class="clk">${pad(n.h)}:${pad(n.m)}</div></header>`;
   if (onA) html += alertsHtml();
   else {
     html += `<div id="list">` + pastHtml(pastForRender(nowS), true);
-    if (!list.length) html += `<div class="empty" id="anchor">${deps.length ? 'Keine weiteren Abfahrten' : ''}</div>`;
+    if (!list.length) html += `<div class="empty" id="anchor">${deps.length ? t('noMore') : ''}</div>`;
     list.forEach((g, i) => {
       const bc = g.bus ? '#A50482' : lineColor(g.line);
       html += `<div class="card ${g.flash ? 'flash' : ''}"${i === 0 ? ' id="anchor"' : ''} data-k="u|${esc(g.line)}|${esc(g.dir)}">
@@ -571,8 +763,8 @@ function render(force) {
     html += `<div id="spacer"></div></div>`;
   }
   html += `<footer><button class="stat" data-a="ref">${REFRESH}<span>${esc(statusText)}</span></button>
-    <div class="pager">${np > 1 ? `<button data-a="prev" aria-label="Zurück">${CHEV_L}</button>${onA ? WARN_P : favIndex + 1}/${np}<button data-a="next" aria-label="Weiter">${CHEV_R}</button>` : ''}</div>
-    <button class="loc ${nearby ? 'on' : ''}" data-a="loc" aria-label="Haltestellen in der Nähe">${LOCATE}</button><button class="cfg" data-a="cfg" aria-label="Einstellungen">${SLIDERS}</button></footer>`;
+    <div class="pager">${np > 1 ? `<button data-a="prev" aria-label="${t('prev')}">${CHEV_L}</button>${onA ? WARN_P : favIndex + 1}/${np}<button data-a="next" aria-label="${t('next')}">${CHEV_R}</button>` : ''}</div>
+    <button class="loc ${nearby ? 'on' : ''}" data-a="loc" aria-label="${t('nearBtn')}">${LOCATE}</button><button class="cfg" data-a="cfg" aria-label="${t('settings')}">${SLIDERS}</button></footer>`;
   if (html !== lastHtml) {
     const old = $('list'), oa = $('anchor'), oal = $('alist');
     let rel = 0, ref = null, refOff = 0;
@@ -605,43 +797,40 @@ async function loadDepartures() {
   if (onAlerts()) return;            // alerts page is open: nothing to load for a stop
   const my = ++reqId;
   try {
-    let json;
-    if (DEMO) { await resolveStop(); json = demoJson(); }
+    let raw;
+    await resolveStop();
+    if (my !== reqId) return;
+    if (DEMO) raw = demoJson().departures;
     else {
-      await resolveStop();
+      raw = await data('departures', stopId, {results: 60, duration: 120});
       if (my !== reqId) return;
-      const res = await api(buildUrl(stopId, {results: 60, duration: 120}));
-      if (my !== reqId) return;
-      if (!res.ok) { statusText = 'API-Fehler ' + res.status + ' (Ersatz-Server ebenfalls)'; render(); return; }
-      json = await res.json();
-      if (my !== reqId) return;
-      const loc = json.departures && json.departures[0] && json.departures[0].stop && json.departures[0].stop.location;
+      const loc = raw[0] && raw[0].stop && raw[0].stop.location;
       if (loc) coords = {lat: loc.latitude, lon: loc.longitude};
     }
-    deps = parse(json);
+    deps = parse({departures: raw});
     remember(stopQuery, deps);
     const n = berlinNow();
-    statusText = `Aktualisiert ${pad(n.h)}:${pad(n.m)}` + (usedBackup ? ' · Ersatz-Server' : '');
+    statusText = `${t('updated')} ${pad(n.h)}:${pad(n.m)}` + (usedBackup ? ' · ' + t('backup') : '');
     loadPast(stopQuery, stopId);
+    learnDirections(raw);
   } catch (e) {
     if (my !== reqId) return;
-    statusText = 'Keine Verbindung';
+    statusText = errText(e);
   }
   render();
 }
 
 // Backfill: ask the API for trips that already left (last 20 min, then the 40 min before that if 5 are not yet known).
-// Not every HAFAS server answers requests for past times; if it does not, the history simply builds up from the polling below.
+// Times are whole minutes, so the proxy's cache can answer the same request for every user.
 async function loadPast(q, id) {
   if (DEMO || pastDone[q] || (pastTries[q] || 0) >= 3) return;
   pastTries[q] = (pastTries[q] || 0) + 1;
   try {
     const h = histFor(q);
+    const minute = Math.floor(Date.now() / 60000) * 60000;
     for (const [back, dur] of [[20, 20], [60, 40]]) {
-      const when = new Date(Date.now() - back * 60000).toISOString();
-      const res = await api(buildUrl(id, {results: 60, duration: dur, when}));
-      if (!res.ok) return;
-      for (const d of parse(await res.json())) if (!h.has(d.key)) h.set(d.key, d);
+      const when = new Date(minute - back * 60000).toISOString();
+      for (const d of parse({departures: await data('departures', id, {results: 60, duration: dur, when})})) if (!h.has(d.key)) h.set(d.key, d);
       pastDone[q] = true;
       prune(h, nowSecs());
       if (pastList(q, nowSecs()).length >= MAX_PAST) break;
@@ -662,15 +851,13 @@ async function pollHistory() {
     if (q === current) continue;
     try {
       const st = await lookupStop(q);
-      const res = await api(buildUrl(st.id, {results: 40, duration: 60}));
-      if (!res.ok) continue;
-      remember(q, parse(await res.json()));
+      remember(q, parse({departures: await data('departures', st.id, {results: 40, duration: 60})}));
       loadPast(q, st.id);
     } catch (e) { /* skip this stop */ }
   }
 }
 
-// ---- alerts: the departures API returns "warning" remarks (disruptions, construction, ...) per departure ----
+// ---- alerts: departures come with "warning" remarks (disruptions, construction, ...) ----
 function activeNow(r) {
   const now = Date.now();
   if (r.validFrom && Date.parse(r.validFrom) > now + 3600e3) return false;
@@ -688,12 +875,10 @@ async function loadAlerts() {
       if (my !== alertsReq) return;
       try {
         const st = await lookupStop(q);
-        const res = await api(buildUrl(st.id, {results: 25, duration: 90, remarks: true}));
-        if (!res.ok) continue;
-        const j = await res.json();
+        const list = await data('departures', st.id, {results: 25, duration: 90, remarks: true});
         ok++;
         const sn = shortName(st.name);
-        for (const dep of (j.departures || [])) {
+        for (const dep of list) {
           const ln = dep.line && dep.line.name, bus = !!(dep.line && dep.line.product === 'bus');
           for (const r of (dep.remarks || [])) {
             if (r.type !== 'warning' || !(r.summary || r.text) || !activeNow(r)) continue;
@@ -715,22 +900,19 @@ async function loadAlerts() {
   const n = berlinNow(); alertsStamp = `${pad(n.h)}:${pad(n.m)}`;
   if (favIndex >= pageCount()) {     // the alerts page was open and the last alert is gone: back to the first stop
     favIndex = 0; scrollReset = true;
-    deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = 'Lade ...';
+    deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = t('loading');
     render(true); loadDepartures();
     return;
   }
   render();
 }
 
-// NOTE: the free Open-Meteo API is for non-commercial use only; a paid app needs an Open-Meteo API plan (see README.md).
+// Weather for the shown stop. Coordinates are rounded to about 1 km, so no exact position leaves the phone.
 async function loadWeather() {
-  if (DEMO) { weather = {temp: 7.2, code: 3, text: 'Bedeckt'}; return; }
+  if (DEMO) { weather = {temp: 7.2, icon: 'cloudy'}; return; }
   try {
-    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current=temperature_2m,weather_code&timezone=Europe%2FBerlin`);
-    if (!res.ok) return;
-    const j = await res.json();
-    weather = {temp: j.current.temperature_2m, code: j.current.weather_code, text: wmoText(j.current.weather_code)};
-    render();
+    const j = await fetchJson(`https://api.brightsky.dev/current_weather?lat=${coords.lat.toFixed(2)}&lon=${coords.lon.toFixed(2)}`);
+    if (j.weather && j.weather.temperature != null) { weather = {temp: j.weather.temperature, icon: j.weather.icon}; render(); }
   } catch (e) { /* keep old weather */ }
 }
 
@@ -746,7 +928,7 @@ function restart() {
 }
 
 // ---- nearest stops (uses the phone's location) ----
-const distText = m => m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+const distText = m => m < 1000 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(1).replace('.', L === 'de' ? ',' : '.') + ' km';
 function metres(a, b, c, d) {
   const R = 6371000, r = x => x * Math.PI / 180, dl = r(c - a), dn = r(d - b);
   const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dn / 2) ** 2;
@@ -771,51 +953,35 @@ async function getPosition() {
     navigator.geolocation.getCurrentPosition(p => ok(p.coords), e => no(e), {enableHighAccuracy: true, timeout: 15000, maximumAge: 30000});
   });
 }
-// the 5 closest stops that serve at least one of the enabled kinds of transport (one entry per stop name)
+// the 5 closest stops that serve at least one of the enabled kinds of transport (one entry per stop)
 async function findNearest(lat, lon) {
   if (DEMO) return [['U Rathaus Schöneberg', 60], ['S Schöneberg', 240], ['U Innsbrucker Platz', 410], ['Kaisereiche', 520], ['U Bayerischer Platz', 780]]
     .map(([name, dist], i) => ({id: 'demo' + i, name, dist, loc: null}));
-  const q = `latitude=${lat}&longitude=${lon}`;
-  const tries = [`/stops/nearby?${q}&results=25&distance=1500&stops=true&poi=false&linesOfStops=false`, `/stops/nearby?${q}&results=25`, `/locations/nearby?${q}&results=25&distance=1500&poi=false`];
-  let err = 'keine Antwort';
-  for (const u of tries) {
-    try {
-      const res = await api(u);
-      if (!res.ok) { err = 'HTTP ' + res.status + ' ' + u.split('?')[0]; continue; }
-      const arr = await res.json();
-      if (!Array.isArray(arr)) { err = 'unerwartete Antwort'; continue; }
-      const want = MODES.filter(k => cfg[k]), seen = new Set(), out = [];
-      const stops = arr.filter(s => s.id && (s.type === 'stop' || s.type === 'station')).map(s => {
-        const loc = s.location ? {lat: s.location.latitude, lon: s.location.longitude} : null;
-        const d = Number(s.distance) || (loc ? metres(lat, lon, loc.lat, loc.lon) : 0);
-        return {id: s.id, name: s.name, dist: d, loc, products: s.products};
-      }).sort((a, b) => a.dist - b.dist);
-      for (const s of stops) {
-        if (s.products && !want.some(k => s.products[k])) continue;
-        if (seen.has(s.name)) continue;
-        seen.add(s.name);
-        out.push({id: s.id, name: s.name, dist: s.dist, loc: s.loc});
-        if (out.length === 5) break;
-      }
-      return out;
-    } catch (e) { err = e.message; }
+  const want = MODES.filter(k => cfg[k]), seen = new Set(), out = [];
+  const stops = (await data('nearby', lat, lon)).sort((a, b) => a.dist - b.dist);
+  for (const s of stops) {
+    if (s.products && !want.some(k => s.products[k])) continue;
+    if (seen.has(s.id) || seen.has(s.name)) continue;
+    seen.add(s.id); seen.add(s.name);
+    out.push({id: s.id, name: s.name, dist: s.dist, loc: s.loc});
+    if (out.length === 5) break;
   }
-  throw new Error(err);
+  return out;
 }
 
 let nearBusy = false;
 async function locate(auto) {
   if (nearBusy) return;
   nearBusy = true;
-  if (!auto) { statusText = 'Standort wird gesucht ...'; render(true); }
+  if (!auto) { statusText = t('locating'); render(true); }
   try {
     let c;
     try { c = await getPosition(); }
-    catch (e) { if (!auto) { statusText = e.code === 1 ? 'Standort nicht erlaubt' : e.code === -1 ? 'Standort braucht https' : 'Standort nicht verfügbar'; render(true); } return; }
+    catch (e) { if (!auto) { statusText = e.code === 1 ? t('locDenied') : e.code === -1 ? t('locHttps') : t('locNA'); render(true); } return; }
     let list;
     try { list = await findNearest(c.latitude, c.longitude); }
-    catch (e) { if (!auto) { statusText = 'Haltestellensuche fehlgeschlagen (' + String(e.message).slice(0, 40) + ')'; $('dbg').textContent = 'Nearest stops: ' + e.message; render(true); } return; }
-    if (!list.length) { if (!auto) { statusText = 'Keine Haltestelle in der Nähe'; render(true); } return; }
+    catch (e) { if (!auto) { statusText = t('nearFail', String(e.message).slice(0, 40)); $('dbg').textContent = 'Nearest stops: ' + e.message; render(true); } return; }
+    if (!list.length) { if (!auto) { statusText = t('nearNone'); render(true); } return; }
     for (const n of list) nearCache[n.id] = n;
     Object.assign(coords, {lat: c.latitude, lon: c.longitude});
     const same = nearby && nearby.map(n => n.id).join() === list.map(n => n.id).join();
@@ -824,7 +990,7 @@ async function locate(auto) {
     if (same) { render(true); if (!auto) { loadDepartures(); } return; }   // same stops: only the distances changed
     const k = list.findIndex(n => NEARQ + n.id === curQ);               // keep the current stop if it is still among the 5
     favIndex = k >= 0 ? k : 0;
-    alerts = []; deps = []; stopName = ''; stopQuery = favList()[favIndex]; statusText = 'Lade ...';
+    alerts = []; deps = []; stopName = ''; stopQuery = favList()[favIndex]; statusText = t('loading');
     scrollReset = true;
     render(true); loadDepartures(); loadWeather();
     loadAlerts().then(pollHistory);
@@ -832,7 +998,7 @@ async function locate(auto) {
 }
 function leaveNear() {
   nearby = null; alerts = [];
-  favIndex = 0; deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = 'Lade ...';
+  favIndex = 0; deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = t('loading');
   scrollReset = true;
   render(true); restart();
 }
@@ -865,6 +1031,7 @@ function openCfg() {
   $('flash').value = cfg.flash;
   $('startnear').checked = !!cfg.startnear;
   $('awake').checked = !!cfg.awake;
+  $('lang').value = cfg.lang === 'de' || cfg.lang === 'en' ? cfg.lang : 'auto';
   $('sheet').hidden = false;
 }
 const closeCfg = () => { $('sheet').hidden = true; };
@@ -875,11 +1042,14 @@ $('done').onclick = () => {
   cfg.flash = parseInt($('flash').value, 10) || 0;
   cfg.startnear = $('startnear').checked ? 1 : 0;
   cfg.awake = $('awake').checked ? 1 : 0;
+  cfg.lang = $('lang').value;
   saveCfg();
   closeCfg();
+  applyLang();
   applyAwake();
   alerts = [];
-  favIndex = 0; deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = 'Lade ...';
+  for (const k in resolved) delete resolved[k];      // favourites may have changed
+  favIndex = 0; deps = []; stopName = ''; stopQuery = favList()[0] || ''; statusText = t('loading');
   scrollReset = true;
   render(true); restart();
   if (nearby) locate(true);   // modes may have changed: check the 5 stops again
@@ -920,14 +1090,16 @@ if (AppP) {
   AppP.addListener('backButton', () => {
     if (!$('sheet').hidden) { closeCfg(); return; }
     if (onAlerts()) { switchFav(1); return; }
-    (AppP.minimizeApp ? AppP.minimizeApp() : AppP.exitApp()).catch(() => AppP.exitApp());
+    AppP.minimizeApp().catch(() => AppP.exitApp());
   });
-  AppP.getInfo().then(i => { $('ver').textContent = 'Version ' + i.version + ' (' + i.build + ')'; }).catch(() => {});
+  AppP.getInfo().then(i => { $('ver').textContent = '· ' + t('version') + ' ' + i.version + ' (' + i.build + ')'; }).catch(() => {});
 }
 
 // ---- start ----
 (async function boot() {
   await loadCfg();
+  applyLang();
+  statusText = t('starting');
   setInterval(() => { if (fg) render(); }, 1000);
   stopQuery = favList()[0] || '';
   render(true);

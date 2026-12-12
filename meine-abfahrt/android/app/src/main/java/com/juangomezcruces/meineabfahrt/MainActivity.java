@@ -1,4 +1,4 @@
-package app.abfahrt.berlin;
+package com.juangomezcruces.meineabfahrt;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

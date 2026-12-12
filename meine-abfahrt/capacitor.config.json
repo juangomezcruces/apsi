@@ -1,9 +1,9 @@
 {
-  "appId": "app.abfahrt.berlin",
-  "appName": "Abfahrt",
+  "appId": "com.juangomezcruces.meineabfahrt",
+  "appName": "meine Abfahrt",
   "webDir": "www",
   "backgroundColor": "#101211",
-  "appendUserAgent": "AbfahrtApp/1.0",
+  "appendUserAgent": "MeineAbfahrt/1.0",
   "ios": {
     "contentInset": "never",
     "scrollEnabled": false

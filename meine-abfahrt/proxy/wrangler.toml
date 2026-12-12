@@ -1,0 +1,11 @@
+# Cloudflare Worker that holds the VBB access key for the app. Deploy: see ../README.md ("VBB proxy").
+name = "meine-abfahrt-api"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# The access key is a secret, never put it in this file:
+#   npx wrangler secret put VBB_ACCESS_ID
+#
+# Until VBB has given you production access, you can test with a demo key against the demo system:
+# [vars]
+# VBB_UPSTREAM = "https://vbb.demo.hafas.cloud/api/fahrinfo/latest"

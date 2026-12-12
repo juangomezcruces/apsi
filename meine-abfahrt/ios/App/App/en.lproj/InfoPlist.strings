@@ -1,0 +1,2 @@
+/* Shown when the app asks for the location permission */
+"NSLocationWhenInUseUsageDescription" = "Your location is only used to find the stops near you. It is not stored.";
